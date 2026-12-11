@@ -711,7 +711,14 @@ function installOpenVPN() {
 				apt-get update
 			fi
 			# Ubuntu > 16.04 and Debian > 8 have OpenVPN >= 2.4 without the need of a third party repository.
-			apt-get install -y openvpn iptables openssl wget ca-certificates curl
+			# 重试安装（应对镜像源 503 / apt 锁），避免静默失败导致缺 openvpn
+			for _try in 1 2 3; do
+				if DEBIAN_FRONTEND=noninteractive apt-get install -y openvpn iptables openssl wget ca-certificates curl; then
+					break
+				fi
+				echo "openvpn 安装失败，5 秒后重试（第 ${_try}/3 次）..."
+				sleep 5
+			done
 		elif [[ $OS == 'centos' ]]; then
 			yum install -y epel-release
 			yum install -y openvpn iptables openssl wget ca-certificates curl tar 'policycoreutils-python*'
@@ -733,6 +740,11 @@ function installOpenVPN() {
 		# An old version of easy-rsa was available by default in some openvpn packages
 		if [[ -d /etc/openvpn/easy-rsa/ ]]; then
 			rm -rf /etc/openvpn/easy-rsa/
+		fi
+		# 校验 openvpn 已安装（覆盖所有 OS），避免后续 genkey 静默失败导致缺秘钥
+		if ! command -v openvpn >/dev/null 2>&1; then
+			echo "ERROR: openvpn 未安装成功，中止部署"
+			exit 1
 		fi
 	fi
 
@@ -784,10 +796,12 @@ function installOpenVPN() {
 		1)
 			# Generate tls-crypt key
 			openvpn --genkey --secret /etc/openvpn/tls-crypt.key
+			test -s /etc/openvpn/tls-crypt.key || { echo "ERROR: tls-crypt.key 生成失败，中止"; exit 1; }
 			;;
 		2)
 			# Generate tls-auth key
 			openvpn --genkey --secret /etc/openvpn/tls-auth.key
+			test -s /etc/openvpn/tls-auth.key || { echo "ERROR: tls-auth.key 生成失败，中止"; exit 1; }
 			;;
 		esac
 	else
